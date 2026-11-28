@@ -38,6 +38,7 @@
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QJSEngine>
 #include <QJSValue>
 #include <QJsonDocument>
@@ -476,6 +477,49 @@ private slots:
         const QJsonObject p = asObject(run.payload());
         QCOMPARE(p.value(QStringLiteral("error")).toString(), QStringLiteral("Method not found"));
         QCOMPARE(p.value(QStringLiteral("message")).toString(), QStringLiteral("unknown method 'nope'"));
+    }
+
+    // ── THE CALLER'S DEADLINE REACHES THE CALL ──────────────────────────────
+    // Issue #48: the bridge armed its own timer at timeoutMs but dispatched with
+    // the SDK default (20 s), so a method the caller allowed 30 s was cut off at
+    // 20 s with "callRemoteMethod timed out".
+    //
+    // The module runs on its own thread so its sleep does not stall this
+    // thread's event loop, where both deadlines live.
+    void asyncCall_slowerThanSdkDefault_honoursCallerTimeout()
+    {
+        const QString mod = QStringLiteral("acall_long_module");
+        LogosModeConfig::setMode(LogosMode::Remote);
+
+        QAtomicInt up{0};
+        QThread* moduleThread = QThread::create([&up, mod]() {
+            Publisher pub(mod);
+            pub.echo.sleepMs = Timeout().ms + 1500;
+            up.storeRelease(1);
+            QEventLoop loop;
+            loop.exec();
+        });
+        moduleThread->start();
+        QTRY_VERIFY(up.loadAcquire() == 1);
+
+        {
+            LogosAPI api(QStringLiteral("caller"));
+            api.getTokenManager()->saveToken(mod, QStringLiteral("tok"));
+            LogosQmlBridge bridge(&api);
+
+            AsyncRun run;
+            run.arm(&bridge);
+            run.call(mod, Timeout().ms + 10000);
+            QVERIFY2(run.waitFired(Timeout().ms + 8000), "callModuleAsync never answered");
+            QVERIFY2(!asObject(run.payload()).contains(QStringLiteral("error")),
+                     qPrintable(QStringLiteral("a call given more than the SDK default was cut "
+                                               "off at the default: %1").arg(run.payload())));
+            QCOMPARE(run.payload().trimmed(), QStringLiteral("7"));
+        }
+
+        moduleThread->quit();
+        QVERIFY(moduleThread->wait(5000));
+        delete moduleThread;
     }
 
     // The whole point of the async form is that it does not block. Issuing one

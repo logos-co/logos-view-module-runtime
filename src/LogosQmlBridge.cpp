@@ -459,7 +459,10 @@ void LogosQmlBridge::callModuleAsync(const QString& module,
 
     // The dispatch, once the module is known to be reachable.
     QPointer<LogosQmlBridge> self(this);
-    auto dispatch = [self, client, module, method, args, invokeCallback]() mutable {
+    // The caller's deadline caps the call itself too; without it the SDK's
+    // 20 s default cuts off a method the caller allowed longer.
+    const Timeout callTimeout = timeoutMs > 0 ? Timeout(timeoutMs) : Timeout();
+    auto dispatch = [self, client, module, method, args, invokeCallback, callTimeout]() mutable {
         if (!self) return;
         client->invokeRemoteMethodAsync(
         module, method, args,
@@ -483,7 +486,8 @@ void LogosQmlBridge::callModuleAsync(const QString& module,
                     return;
                 }
                 invokeCallback(LogosQmlBridge::serializeResultForTesting(result));
-            }));
+            }),
+        callTimeout);
     };
 
     // Unlike the synchronous twin, this one can WAIT — it owes the caller a
