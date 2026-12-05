@@ -59,6 +59,8 @@ endif()
 add_library(logos_view_module_runtime STATIC
     src/LogosQmlBridge.cpp
     src/ViewModuleHost.cpp
+    src/ReplicaRowRefill.cpp
+    src/ReplicaRowRefill.h
     include/LogosQmlBridge.h
     include/ViewModuleHost.h
     include/LogosViewPlugin.h

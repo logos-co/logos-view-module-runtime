@@ -336,3 +336,15 @@ target_link_libraries(test_view_module_backend_lost PRIVATE
     logos-protocol::logos_protocol
 )
 add_test(NAME ViewModuleBackendLostTests COMMAND test_view_module_backend_lost)
+
+# A prefetched model replica fills every row, even ones whose rows moved under
+# a fetch (an App Manager tile with no name or icon, otherwise).
+add_executable(test_replica_row_refill test_replica_row_refill.cpp)
+target_include_directories(test_replica_row_refill PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(test_replica_row_refill PRIVATE
+    logos_view_module_runtime
+    Qt6::Core
+    Qt6::Test
+    Qt6::RemoteObjects
+)
+add_test(NAME ReplicaRowRefillTests COMMAND test_replica_row_refill)

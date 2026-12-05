@@ -33,6 +33,7 @@
 #include "logos_object.h"
 #include "token_manager.h"
 #include "logos_json_convert.h"  // logos::qvariantToNlohmann (canonical result serialization)
+#include "ReplicaRowRefill.h"
 
 // One switch for this file. Debug is off by default; the warnings below still
 // show. Enable with QT_LOGGING_RULES="logos.qmlbridge.debug=true".
@@ -796,6 +797,10 @@ QObject* LogosQmlBridge::model(const QString& moduleName, const QString& modelNa
         return nullptr;
     }
     m_modelReplicas[key] = m;
+    // A prefetched model is wanted whole: rows its fetches missed are asked
+    // for again, or their delegates stay empty.
+    if (prefetch)
+        logos::refillReplicaRows(m);
 
     QObject* asObj = static_cast<QObject*>(m);
     QQmlEngine::setObjectOwnership(asObj, QQmlEngine::CppOwnership);

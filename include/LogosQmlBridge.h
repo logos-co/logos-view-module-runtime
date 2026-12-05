@@ -201,7 +201,9 @@ public:
     // populated — kills the "row exists but roles are still null" flash
     // that FetchRootSize (the default) shows. Only safe for bounded /
     // paged models; a raw source of 100k rows would fetch 100k *
-    // roles up front.
+    // roles up front. Such a replica also asks again for rows it holds no
+    // data for after its rows change, which Qt Remote Objects can otherwise
+    // leave empty for good (see src/ReplicaRowRefill.h).
     Q_INVOKABLE QObject* model(const QString& moduleName,
                                const QString& modelName,
                                bool prefetch = false);
