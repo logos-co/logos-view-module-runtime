@@ -1,0 +1,99 @@
+_module = "dummy_backend"
+
+dummy.node_state = "stopped" / "running" / "error"
+
+dummy.get_view_state_request = {}
+dummy.get_view_state_response = {
+  node_state: dummy.node_state,
+  peers_connected: uint32,
+  big_balance: uint64,
+}
+
+dummy.view_state_changed_event = {
+  ? node_state: dummy.node_state,
+  ? peers_connected: uint32,
+  ? big_balance: uint64,
+}
+
+dummy.item_row = {
+  id: uint32,
+  label: tstr .size (1..128),
+  score: uint64,
+}
+
+dummy.items_snapshot_request = {
+  ? offset: uint32,
+  ? limit: uint32,
+}
+
+dummy.items_snapshot_response = {
+  revision: uint64,
+  total: uint32,
+  rows: [* dummy.item_row],
+}
+
+dummy.items_delta_op =
+  { op: "reset", rows: [* dummy.item_row], total: uint32 } /
+  { op: "insert", index: uint32, rows: [* dummy.item_row] } /
+  { op: "update", index: uint32, rows: [* dummy.item_row], ? changed_fields: [* lcn_ui.field_name] } /
+  lcn_ui.remove_op
+
+dummy.items_delta_event = {
+  prev_revision: uint64,
+  new_revision: uint64,
+  ops: [* dummy.items_delta_op],
+}
+
+dummy.echo_action_request = {
+  topic: tstr .size (1..64),
+  payload: bstr .size (0..4096),
+  ? fail_code: tstr .size (1..32),
+}
+
+dummy.echo_action_response =
+  { echoed: tstr, payload_size: uint32 } /
+  { failure: { code: tstr, ? message: tstr } }
+
+dummy.stream_task_request = {
+  steps: uint32,
+}
+
+dummy.stream_task_response = {
+  done_steps: uint32,
+}
+
+dummy.task_progress_event = {
+  step: uint32,
+  total: uint32,
+}
+
+dummy.custom_alert_event = {
+  severity: tstr,
+  text: tstr,
+}
+
+dummy.upload_init_request = {
+  filename: tstr .size (1..128),
+}
+
+dummy.upload_init_response = {
+  session: tstr,
+}
+
+dummy.upload_chunk_request = {
+  session: tstr,
+  data: bstr .size (0..1048576),
+}
+
+dummy.upload_chunk_response = {
+  accepted: uint32,
+}
+
+dummy.upload_finalize_request = {
+  session: tstr,
+}
+
+dummy.upload_finalize_response = {
+  total_bytes: uint32,
+  filename: tstr,
+}

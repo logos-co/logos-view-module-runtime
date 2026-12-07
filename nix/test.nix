@@ -1,77 +1,116 @@
-{ pkgs, logosSdk, logosQtHost, logosProtocol }:
+{ pkgs, logosSdkCpp, lcnCommon, logosViewModuleSrc }:
 
-pkgs.stdenv.mkDerivation {
+let
+  isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
+  stdenv = if isDarwin then pkgs.llvmPackages_21.stdenv else pkgs.gcc15Stdenv;
+
+  logosViewModule = stdenv.mkDerivation {
+    pname = "logos-view-module-for-check";
+    version = "2.0.0";
+    src = logosViewModuleSrc;
+    nativeBuildInputs = [ pkgs.cmake logosSdkCpp ];
+    cmakeFlags = [
+      "-DCMAKE_PREFIX_PATH=${logosSdkCpp}"
+      "-DLOGOS_VIEW_MODULE_BUILD_TESTS=OFF"
+    ];
+  };
+
+  dummyGenerated = pkgs.runCommand "dummy-backend-generated" {
+    nativeBuildInputs = [ lcnCommon logosSdkCpp ];
+  } ''
+    mkdir -p $out
+    lcn-common describe \
+      --supporting:${logosViewModule}/share/logos-view-module/contracts/lcn_ui_model.cddl \
+      --out:$out \
+      ${../tests/contracts/dummy_backend.cddl}
+    logos-cpp-gen render $out/dummy_backend.lcnbd --out:$out
+    test -s $out/dummy_backend.lcnbd
+    test -s $out/dummy_backend.hpp
+  '';
+in
+stdenv.mkDerivation {
   pname = "logos-view-module-runtime-check";
-  version = "1.0.0";
+  version = "2.0.0";
 
-  src = ../.;
+  src = pkgs.lib.fileset.toSource {
+    root = ../.;
+    fileset = pkgs.lib.fileset.unions [
+      ../CMakeLists.txt
+      ../cmake
+      ../include
+      ../src
+      ../qt-sdk
+      ../tools
+      ../tests
+    ];
+  };
 
-  # Required wherever the Qt wrapper hooks are absent (see below).
   dontWrapQtApps = true;
 
   nativeBuildInputs = [
     pkgs.cmake
     pkgs.ninja
     pkgs.pkg-config
-  ]
-  # wrapQtAppsHook fails to EVALUATE for a mingw host, and wrap-qt-apps-hook.sh
-  # would skip a PE anyway (`isELF || isMachO || continue`). Gating it off is
-  # only half the fix -- qtbase's setup hook hard-errors unless
-  # dontWrapQtApps is also set below.
-  ++ pkgs.lib.optional (!pkgs.stdenv.hostPlatform.isWindows) pkgs.qt6.wrapQtAppsHook;
+    logosSdkCpp
+    logosViewModule
+  ] ++ (if isDarwin then [ pkgs.darwin.cctools ] else [ pkgs.binutils ]);
 
   buildInputs = [
     pkgs.qt6.qtbase
-    pkgs.qt6.qtremoteobjects
     pkgs.qt6.qtdeclarative
-    logosSdk
-    logosQtHost
-    logosProtocol
+    logosSdkCpp
+    logosViewModule
   ];
 
-  dontStrip = true;
-
-  preConfigure = ''
-    export MACOSX_DEPLOYMENT_TARGET=12.0
-
-    # Point CMake at the SDK store path directly. CMakeLists.txt
-    # uses `find_package(logos-cpp-sdk CONFIG PATHS
-    # $LOGOS_CPP_SDK_ROOT/lib/cmake/logos-cpp-sdk)`, which carries
-    # include dirs + the link interface (OpenSSL, Boost, nlohmann)
-    # via the imported target — no need to stage a vendored copy.
-    cmakeFlagsArray+=("-DLOGOS_CPP_SDK_ROOT=${logosSdk}")
-    cmakeFlagsArray+=("-DLOGOS_QT_HOST_ROOT=${logosQtHost}")
-    cmakeFlagsArray+=("-DLOGOS_PROTOCOL_ROOT=${logosProtocol}")
-    # Qt splits its host TOOLS into separate packages that must run on the
-    # BUILD machine; -DQT_HOST_PATH=<qtbase> cannot reach them. Empty natively.
-    ${pkgs.lib.concatMapStringsSep "\n    "
-        (f: "cmakeFlagsArray+=(\"" + f + "\")")
-        (pkgs.logosQtCrossCmakeFlags or [ ])}
-  '';
-
   cmakeFlags = [
-    "-DCMAKE_BUILD_TYPE=Debug"
+    "-DCMAKE_BUILD_TYPE=Release"
+    "-DCMAKE_PREFIX_PATH=${logosSdkCpp};${logosViewModule}"
     "-DLOGOS_VIEW_RUNTIME_BUILD_TESTS=ON"
+    "-DTEST_DUMMY_GENERATED_DIR=${dummyGenerated}"
   ];
 
   doCheck = true;
   checkPhase = ''
     runHook preCheck
     export QT_QPA_PLATFORM=offscreen
+    export QML_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml"
+    export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/lib/qt-6/plugins"
     ctest --output-on-failure
+
+    # Verify logos-qt-gen generates valid .qmltypes, qmldir, and optional C++ client header
+    ./tools/logos-qt-gen/logos-qt-gen "${dummyGenerated}/dummy_backend.lcnbd" \
+      --out-dir ./qtgen-out --emit-cpp-client
+    test -s ./qtgen-out/dummy_backend.qmltypes
+    test -s ./qtgen-out/qmldir
+    test -s ./qtgen-out/dummy_backend_qt_client.hpp
+    grep -q 'import QtQuick.tooling 1.2' ./qtgen-out/dummy_backend.qmltypes
+    grep -q 'name: "DummyBackendReplica"' ./qtgen-out/dummy_backend.qmltypes
+    grep -q 'name: "peersConnected"' ./qtgen-out/dummy_backend.qmltypes
+    grep -q 'name: "echoAction"' ./qtgen-out/dummy_backend.qmltypes
+    grep -q 'name: "customAlert"' ./qtgen-out/dummy_backend.qmltypes
+    grep -q 'name: "DummyBackendItemsListModel"' ./qtgen-out/dummy_backend.qmltypes
+    grep -q 'typeinfo dummy_backend.qmltypes' ./qtgen-out/qmldir
+
+    # Verify ZERO Qt6::RemoteObjects linkage on tst_qml_bridge_v2
+    ${if isDarwin then ''
+      if otool -L ./tests/tst_qml_bridge_v2 | grep -qi 'RemoteObjects'; then
+        echo "FAIL: tst_qml_bridge_v2 linked Qt6RemoteObjects!" >&2
+        exit 1
+      fi
+    '' else ''
+      if readelf -dW ./tests/tst_qml_bridge_v2 | grep -qi 'RemoteObjects'; then
+        echo "FAIL: tst_qml_bridge_v2 linked Qt6RemoteObjects!" >&2
+        exit 1
+      fi
+    ''}
+
     runHook postCheck
   '';
 
-  # Emit a marker so Nix has something to install; the real purpose of this
-  # derivation is to run the unit tests during checkPhase.
   installPhase = ''
     mkdir -p $out
-    echo "tests-passed" > $out/result
+    cp ./qtgen-out/dummy_backend.qmltypes $out/
+    cp ./qtgen-out/qmldir $out/
+    echo "PASSED tst_qml_bridge_v2 + logos-qt-gen (zero Qt6::RemoteObjects)" > $out/report.txt
   '';
-
-  meta = with pkgs.lib; {
-    description = "Unit tests for logos-view-module-runtime (LogosQmlBridge)";
-    platforms = platforms.unix ++ platforms.windows;
-    license = licenses.mit;
-  };
 }
