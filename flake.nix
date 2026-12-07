@@ -5,9 +5,9 @@
     logos-sdk-cpp.url = "github:logos-co/logos-sdk-cpp/25e33c3eb0cb4cb97b3d798373dee7a791fa68ff";
     logos-sdk-common.follows = "logos-sdk-cpp/logos-sdk-common";
     nixpkgs.follows = "logos-sdk-cpp/nixpkgs";
-    # Used only by `checks` (override with local v2 branch during pre-push development).
+    # Used only by `checks`.
     logos-view-module = {
-      url = "github:logos-co/logos-view-module";
+      url = "github:logos-co/logos-view-module/logos-core-nim";
       flake = false;
     };
   };

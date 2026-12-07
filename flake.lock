@@ -65,15 +65,16 @@
     "logos-view-module": {
       "flake": false,
       "locked": {
-        "lastModified": 1795537770,
-        "narHash": "sha256-DBpNucma2++hZy0EDaLvu5ISkk/tpwQnbhkIBTjy3qc=",
+        "lastModified": 1796606571,
+        "narHash": "sha256-YyyTrmB+fWCOKFkbai88/9g4sGQg9G6WXC6p1dLJupc=",
         "owner": "logos-co",
         "repo": "logos-view-module",
-        "rev": "d71c09b6c9f2a484f0d6810251444e304712715c",
+        "rev": "662de0df5c6371290cfde4a24784bcf00921c7ce",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
+        "ref": "logos-core-nim",
         "repo": "logos-view-module",
         "type": "github"
       }
