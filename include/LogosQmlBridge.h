@@ -87,6 +87,11 @@ public:
                             std::shared_ptr<logos::qt::ContractDescription> desc,
                             const QStringList& prefetchModels = QStringList());
 
+    // Registers `aliasName` (e.g. `"delivery_demo"`) as an alias for an already-registered
+    // canonical backend module (e.g. `"delivery_demo_backend"`) so both share the exact same
+    // hydrated DynamicReplica, CborListModel cache, readiness state, and crash/ready signals.
+    void registerViewModuleAlias(const QString& aliasName, const QString& canonicalName);
+
     void unregisterViewModule(const QString& moduleName);
     bool hasViewModule(const QString& moduleName) const;
 
@@ -143,6 +148,8 @@ private:
         quint64 generation = 0;
     };
 
+    QString resolveModuleName(const QString& moduleName) const;
+    QStringList aliasesFor(const QString& canonicalName) const;
     void dropViewModuleCaches(const QString& moduleName);
     void failIntentLocally(const QString& requestId, const QString& errorCode);
     void failStreamAsync(QJSValue onError,
@@ -152,6 +159,7 @@ private:
                          const QString& message);
 
     QMap<QString, ViewModuleEntry> m_viewModules;
+    QHash<QString, QString> m_moduleAliases;
 
     LogosIntentRouter* m_intentRouter = nullptr;
     QHash<QString, PendingIntent> m_pendingIntents;

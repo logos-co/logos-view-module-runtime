@@ -79,13 +79,40 @@ void LogosQmlBridge::registerViewModule(const QString& moduleName,
     m_viewModules.insert(moduleName, std::move(entry));
 }
 
+void LogosQmlBridge::registerViewModuleAlias(const QString& aliasName, const QString& canonicalName) {
+    if (aliasName.isEmpty() || canonicalName.isEmpty() || aliasName == canonicalName) return;
+    if (!m_viewModules.contains(canonicalName)) {
+        qCWarning(lcQmlBridge) << "registerViewModuleAlias: canonical module not registered:" << canonicalName;
+        return;
+    }
+    m_moduleAliases.insert(aliasName, canonicalName);
+}
+
+QString LogosQmlBridge::resolveModuleName(const QString& moduleName) const {
+    auto it = m_moduleAliases.constFind(moduleName);
+    if (it != m_moduleAliases.cend()) return it.value();
+    return moduleName;
+}
+
+QStringList LogosQmlBridge::aliasesFor(const QString& canonicalName) const {
+    QStringList out;
+    for (auto it = m_moduleAliases.cbegin(); it != m_moduleAliases.cend(); ++it) {
+        if (it.value() == canonicalName) out.append(it.key());
+    }
+    return out;
+}
+
 void LogosQmlBridge::unregisterViewModule(const QString& moduleName) {
-    dropViewModuleCaches(moduleName);
-    m_viewModules.remove(moduleName);
+    const QString canonical = resolveModuleName(moduleName);
+    dropViewModuleCaches(canonical);
+    m_viewModules.remove(canonical);
+    for (const QString& alias : aliasesFor(canonical)) {
+        m_moduleAliases.remove(alias);
+    }
 }
 
 bool LogosQmlBridge::hasViewModule(const QString& moduleName) const {
-    return m_viewModules.contains(moduleName);
+    return m_viewModules.contains(resolveModuleName(moduleName));
 }
 
 void LogosQmlBridge::dropViewModuleCaches(const QString& moduleName) {
@@ -106,7 +133,8 @@ void LogosQmlBridge::dropViewModuleCaches(const QString& moduleName) {
 }
 
 QObject* LogosQmlBridge::module(const QString& moduleName) {
-    auto it = m_viewModules.find(moduleName);
+    const QString canonical = resolveModuleName(moduleName);
+    auto it = m_viewModules.find(canonical);
     if (it == m_viewModules.end()) {
         qCWarning(lcQmlBridge) << "module: no registered view module" << moduleName;
         return nullptr;
@@ -121,7 +149,8 @@ QObject* LogosQmlBridge::module(const QString& moduleName) {
 }
 
 QObject* LogosQmlBridge::model(const QString& moduleName, const QString& modelName, bool prefetch) {
-    auto it = m_viewModules.find(moduleName);
+    const QString canonical = resolveModuleName(moduleName);
+    auto it = m_viewModules.find(canonical);
     if (it == m_viewModules.end()) {
         qCWarning(lcQmlBridge) << "model: no registered view module" << moduleName;
         return nullptr;
@@ -147,7 +176,7 @@ QObject* LogosQmlBridge::model(const QString& moduleName, const QString& modelNa
 }
 
 bool LogosQmlBridge::isViewModuleReady(const QString& moduleName) const {
-    auto it = m_viewModules.constFind(moduleName);
+    auto it = m_viewModules.constFind(resolveModuleName(moduleName));
     if (it == m_viewModules.cend() || it->replica.isNull()) return false;
     return it->replica->isReady();
 }
@@ -155,7 +184,8 @@ bool LogosQmlBridge::isViewModuleReady(const QString& moduleName) const {
 void LogosQmlBridge::prepareViewModule(const QString& moduleName,
                                        int timeoutMs,
                                        std::function<void(bool ok, const QString& error)> done) {
-    auto it = m_viewModules.find(moduleName);
+    const QString canonical = resolveModuleName(moduleName);
+    auto it = m_viewModules.find(canonical);
     if (it == m_viewModules.end()) {
         if (done) {
             QMetaObject::invokeMethod(
@@ -168,7 +198,7 @@ void LogosQmlBridge::prepareViewModule(const QString& moduleName,
         return;
     }
 
-    auto* rep = qobject_cast<logos::qt::DynamicReplica*>(module(moduleName));
+    auto* rep = qobject_cast<logos::qt::DynamicReplica*>(module(canonical));
     if (!rep) {
         if (done) {
             QMetaObject::invokeMethod(
@@ -182,7 +212,7 @@ void LogosQmlBridge::prepareViewModule(const QString& moduleName,
     // Acquire any prefetch models so their snapshots run concurrently with get_view_state.
     QList<logos::qt::CborListModel*> prefetch_list;
     for (const QString& mname : it->prefetch_models) {
-        if (auto* lm = qobject_cast<logos::qt::CborListModel*>(model(moduleName, mname, true))) {
+        if (auto* lm = qobject_cast<logos::qt::CborListModel*>(model(canonical, mname, true))) {
             prefetch_list.append(lm);
         }
     }
@@ -197,7 +227,7 @@ void LogosQmlBridge::prepareViewModule(const QString& moduleName,
     join->remaining = 1 + static_cast<int>(prefetch_list.size());
 
     QPointer<LogosQmlBridge> self(this);
-    auto finish_one = [self, moduleName, join, done](bool ok, const QString& err) {
+    auto finish_one = [self, canonical, join, done](bool ok, const QString& err) {
         if (join->emitted) return;
         if (!ok && !join->failed) {
             join->failed = true;
@@ -206,7 +236,10 @@ void LogosQmlBridge::prepareViewModule(const QString& moduleName,
         if (--join->remaining == 0) {
             join->emitted = true;
             if (!join->failed && self) {
-                emit self->viewModuleReadyChanged(moduleName, true);
+                emit self->viewModuleReadyChanged(canonical, true);
+                for (const QString& alias : self->aliasesFor(canonical)) {
+                    emit self->viewModuleReadyChanged(alias, true);
+                }
             }
             if (done) done(!join->failed, join->first_error);
         }
@@ -222,6 +255,9 @@ void LogosQmlBridge::replayViewModuleState() {
     for (auto it = m_viewModules.cbegin(); it != m_viewModules.cend(); ++it) {
         if (!it->replica.isNull() && it->replica->isReady()) {
             emit viewModuleReadyChanged(it.key(), true);
+            for (const QString& alias : aliasesFor(it.key())) {
+                emit viewModuleReadyChanged(alias, true);
+            }
         }
     }
 }
@@ -236,10 +272,15 @@ void LogosQmlBridge::abandonPendingCalls() {
 }
 
 void LogosQmlBridge::notifyViewModuleCrashed(const QString& moduleName) {
-    qCWarning(lcQmlBridge) << "view module crashed:" << moduleName;
-    dropViewModuleCaches(moduleName);
-    emit viewModuleReadyChanged(moduleName, false);
-    emit viewModuleCrashed(moduleName);
+    const QString canonical = resolveModuleName(moduleName);
+    qCWarning(lcQmlBridge) << "view module crashed:" << canonical;
+    dropViewModuleCaches(canonical);
+    emit viewModuleReadyChanged(canonical, false);
+    emit viewModuleCrashed(canonical);
+    for (const QString& alias : aliasesFor(canonical)) {
+        emit viewModuleReadyChanged(alias, false);
+        emit viewModuleCrashed(alias);
+    }
 }
 
 // ── Async Watch & Chunked File Stream Upload ─────────────────────────────────
